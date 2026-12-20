@@ -1,7 +1,7 @@
 // Solve My Cube bản web. Mọi phép tính (hình học, kiểm tra màu, bộ giải) là đúng mã Kotlin của app Android, biên dịch sang WebAssembly.
 import * as cube from './cube.mjs';
 import { CubeView, EMPTY, calm } from './view3d.js';
-import { LANGUAGES, STANDARD, bright, button, clock, confirm, h, icon, install, installed, loadWords, result, save, sheet, store, t, tick, toast, tool } from './kit.js';
+import { LANGUAGES, STANDARD, bright, button, clock, confirm, h, icon, install, installed, loadWords, offerApp, result, save, sheet, store, t, tick, toast, tool } from './kit.js';
 
 const KINDS = Object.fromEntries(JSON.parse(cube.puzzles()).map((p) => [p.id, p]));
 const NAMES = {
@@ -59,7 +59,7 @@ function ask(message, reply) {
 const scramble = (puzzle) => new Promise((done, fail) => { const stop = ask({ type: 'scramble', puzzle }, (r) => { stop(); r.kind === 'scramble' ? done(r) : fail(new Error(r.message)); }); });
 
 // ---------- Điều hướng ----------
-const TABS = [['solve', 'solve', 'nav_solve'], ['play', 'hand', 'nav_play'], ['timer', 'timer', 'nav_timer']];
+const TABS = [['solve', 'solve', 'nav_solve'], ['play', 'hand', 'nav_play'], ['timer', 'timer', 'nav_timer'], ['learn', 'school', 'nav_learn']];
 let leave = () => {}; // việc dọn dẹp khi rời màn hiện tại
 const go = (hash) => { location.hash === `#${hash}` ? show() : location.hash = hash; };
 /** Dữ liệu đi kèm giữa các màn: khối đang nhập, khối cần giải. Giữ trong phiên để tải lại trang không mất. */
@@ -77,8 +77,8 @@ function show() {
   leave(); leave = () => {};
   document.body.classList.remove('immersive');
   const name = location.hash.slice(1) || 'solve';
-  const screen = { solve: home, input, scan, solution, play, timer, stats: statsScreen, history: historyScreen }[name] || home;
-  const tab = { play: 'play', timer: 'timer', stats: 'timer' }[name] || 'solve';
+  const screen = { solve: home, input, scan, solution, play, timer, stats: statsScreen, history: historyScreen, learn, lesson, cases: caseList, demo }[name] || home;
+  const tab = { play: 'play', timer: 'timer', stats: 'timer', learn: 'learn', lesson: 'learn', cases: 'learn', demo: 'learn' }[name] || 'solve';
   document.getElementById('tabs').replaceChildren(...TABS.map(([id, image, label]) =>
     h('button', { type: 'button', id: `tab-${id}`, 'aria-current': id === tab ? 'page' : null, onclick: () => go(id) }, h('span', icon(image)), t(label))));
   main.scrollTop = 0;
@@ -112,7 +112,7 @@ function home() {
   frame(t('app_name'), { actions: [settingsButton()] });
   main.replaceChildren(h('div.view.split', box, h('div.panel', picker(show),
     button('.main', 'camera', t('screen_scan'), () => go('scan'), { id: 'scan-start' }),
-    button('', 'edit', t('screen_input'), () => { if (flow.board?.split(':')[0] !== id || flow.solved) keep({ board: pack(id, blank(id)), doubt: [], solved: false }); go('input'); }, { id: 'input-start' }),
+    button('', 'edit', t('screen_input'), () => { if (flow.board?.split(':')[0] !== id || flow.solved || flow.goal) keep({ board: pack(id, blank(id)), doubt: [], solved: false, goal: '' }); go('input'); }, { id: 'input-start' }),
     button('', 'history', t('screen_history'), () => go('history')), installed() ? null : button('', 'add', t('install_button'), install, { id: 'install' }))));
   const view = new CubeView(canvas, { puzzle: id, state: cube.solvedState(id), colors: palette(id), letters: store.letters });
   view.spin(); leave = () => view.destroy();
@@ -219,93 +219,161 @@ const PHASES = {
   F2L_4: ['phase_f2l', 'info_f2l'], OLL: ['phase_oll', 'info_oll'], PLL: ['phase_pll', 'info_pll'],
 };
 
+/** Phát một chuỗi nước xoay: tới, lùi, nhảy, tự chạy. Dùng cho lời giải, bài học, công thức và hình mẫu. */
+class Player {
+  constructor(view, id, from, moves, onChange) { Object.assign(this, { view, id, moves, onChange, at: 0, playing: false, busy: 0, turning: false }); let s = from; this.states = [s, ...moves.map((m) => (s = cube.apply(s, m)))]; }
+  get finished() { return this.at === this.moves.length; }
+  /** Nước đang nói tới: nước sắp xoay, hoặc nước đang xoay dở. */
+  get shown() { return this.turning ? Math.max(0, this.at - 1) : this.at; }
+  async step(delta, auto = false) {
+    if (!auto) this.playing = false;
+    const move = delta > 0 ? this.moves[this.at] : this.moves[this.at - 1]; if (!move) return false;
+    const run = ++this.busy, view = this.view; view.halt(); view.state = this.states[this.at];
+    this.at += delta; this.turning = true; tick(); this.change();
+    const ok = await view.turn(delta > 0 ? move : cube.inverse(move), store.speed), mine = ok && run === this.busy;
+    if (mine) { this.turning = false; this.change(); }
+    return mine;
+  }
+  jump(to) { this.playing = false; this.busy++; this.turning = false; this.view.halt(); this.at = Math.max(0, Math.min(this.moves.length, to)); this.change(); }
+  async toggle() {
+    if (this.playing) { this.playing = false; return this.change(); }
+    if (this.finished) this.jump(0);
+    this.playing = true; this.change();
+    while (this.playing && !this.finished) { if (!await this.step(1, true)) return; await new Promise((r) => setTimeout(r, 170 / store.speed)); }
+    this.playing = false; this.change();
+  }
+  stop() { this.playing = false; this.busy++; }
+  change() {
+    this.view.set(this.turning ? { hint: '', marked: [] } : { state: this.states[this.at], hint: this.playing ? '' : this.moves[this.at] || '', marked: [] });
+    this.onChange(this);
+  }
+  /** Ký hiệu to, câu mô tả, dãy nước, thanh kéo và ba nút. [old] là phần tử cũ để giữ vị trí cuộn. */
+  controls(old) {
+    const { moves, at, shown } = this, scroll = old?.querySelector('.strip')?.scrollLeft ?? 0, move = moves[Math.min(shown, moves.length - 1)];
+    const strip = h('div.strip', moves.map((m, i) => h(`button${i === shown ? '.now' : i < shown ? '.done' : ''}`, { type: 'button', onclick: () => this.jump(i) }, m)));
+    setTimeout(() => { strip.style.scrollBehavior = 'auto'; strip.scrollLeft = scroll; strip.style.scrollBehavior = ''; const now = strip.children[Math.min(shown, moves.length - 1)]; if (now) strip.scrollTo({ left: now.offsetLeft - strip.offsetLeft - 120 }); });
+    return [h('div.move', this.finished && !this.turning ? [icon('check'), h('span', t('action_done'))] : [h('b', { id: 'move' }, move), h('span', describe(this.id, move))]), strip,
+      h('div.seek', h('input', { type: 'range', min: 0, max: moves.length, value: String(at), 'aria-label': `${at} / ${moves.length}`, oninput: (e) => this.jump(Number(e.target.value)) }), h('span', { id: 'count' }, `${at} / ${moves.length}`)),
+      h('div.steps', h('button', { type: 'button', id: 'prev', 'aria-label': t('action_previous'), disabled: at === 0, onclick: () => this.step(-1) }, icon('prev')),
+        h('button.play', { type: 'button', id: 'play', 'aria-label': t(this.playing ? 'action_pause' : 'action_play'), onclick: () => this.toggle() }, icon(this.playing ? 'pause' : 'play')),
+        h('button.next', { type: 'button', id: 'next', 'aria-label': t('action_next'), disabled: this.finished, onclick: () => this.step(1) }, icon('next')))];
+  }
+}
+
+/** Phím mũi tên và phím cách điều khiển bộ phát. Trả về hàm gỡ. */
+function playerKeys(get) {
+  const keys = (e) => {
+    const p = get(); if (!p || document.querySelector('dialog[open]') || e.target.matches?.('input,select,textarea')) return;
+    const act = { ArrowRight: () => p.step(1), ArrowLeft: () => p.step(-1), ' ': () => p.toggle() }[e.key]; if (act) { e.preventDefault(); act(); }
+  };
+  addEventListener('keydown', keys); return () => removeEventListener('keydown', keys);
+}
+
 function solution() {
   if (!flow.start) return go('solve');
-  const from = flow.start, id = from.split(':')[0], [box, canvas] = stage();
-  let phases = null, moves = [], at = 0, holding = false, improving = true, playing = false, busy = 0;
+  const from = flow.start, id = from.split(':')[0], [box, canvas] = stage(), count = (p) => p.moves.split(' ').filter(Boolean).length;
+  let phases = null, player = null, holding = false, improving = true;
   const view = new CubeView(canvas, { puzzle: id, state: from, colors: palette(id), letters: store.letters });
   const head = h('div'), panel = h('div.panel');
-  const copyButton = tool('copy', t('action_copy'), () => navigator.clipboard.writeText(moves.join(' ')).then(() => toast(t('status_copied'))), { id: 'copy' });
-  const chips = id === '333' ? h('div.chips', [['SHORTEST', 'method_shortest'], ['BEGINNER', 'method_beginner'], ['CFOP', 'method_cfop']].map(([m, label]) =>
+  const copyButton = tool('copy', t('action_copy'), () => navigator.clipboard.writeText(player.moves.join(' ')).then(() => toast(t('status_copied'))), { id: 'copy' });
+  const chips = id === '333' && !flow.goal ? h('div.chips', [['SHORTEST', 'method_shortest'], ['BEGINNER', 'method_beginner'], ['CFOP', 'method_cfop']].map(([m, label]) =>
     h('button.chip', { type: 'button', id: `method-${m}`, 'aria-pressed': String(m === flow.method), onclick: () => { keep({ method: m }); show(); } }, t(label)))) : null;
+  const turns = () => player.moves.filter((m) => !'xyz'.includes(m[0])).length;
 
   function receive(r) {
-    if (r.kind === 'preparing') return working(r.value);
+    if (r.kind === 'preparing') return phases || working(r.value);
     if (r.kind === 'failed') { panel.replaceChildren(h('p.center', t(r.json === 'INVALID_STATE' ? 'error_invalid_state' : 'error_solver_unavailable')), button('', null, t('action_back'), () => window.history.back())); return; }
-    if (at > 0) { improving = false; return; } // đã bắt đầu xoay thì không đổi lời giải nữa
-    phases = JSON.parse(r.json); moves = phases.flatMap((p) => p.moves.split(' ').filter(Boolean)); improving = r.kind === 'found';
-    if (!improving) remember();
+    if (player?.at > 0) { improving = false; return; } // đã bắt đầu xoay thì không đổi lời giải nữa
+    phases = JSON.parse(r.json); improving = r.kind === 'found';
+    player = new Player(view, id, from, phases.flatMap((p) => p.moves.split(' ').filter(Boolean)), render);
+    if (!improving && turns() && !flow.goal) save({ history: [{ start: from, method: flow.method, turns: turns(), at: Date.now() }, ...store.history.filter((e) => e.start !== from || e.method !== flow.method)].slice(0, 100) });
     render();
   }
-  function remember() {
-    const turns = moves.filter((m) => !'xyz'.includes(m[0])).length;
-    if (turns) save({ history: [{ start: from, method: flow.method, turns, at: Date.now() }, ...store.history.filter((e) => e.start !== from || e.method !== flow.method)].slice(0, 100) });
-  }
   function working(progress) { panel.replaceChildren(h('progress', { max: 1, value: progress ?? undefined }), h('p.center', { id: 'working' }, t('status_solving'))); }
-  const states = () => { let s = from; return [s, ...moves.map((m) => (s = cube.apply(s, m)))]; };
-  let all = [from];
-
-  async function step(delta, auto = false) {
-    if (!auto) playing = false;
-    const run = ++busy; view.halt(); view.state = all[at];
-    const move = delta > 0 ? moves[at] : moves[at - 1]; if (!move) return false;
-    at += delta; improving = false; tick(); render(true);
-    const ok = await view.turn(delta > 0 ? move : cube.inverse(move), store.speed);
-    if (ok && run === busy) render();
-    return ok && run === busy;
-  }
-  function jump(to) { playing = false; busy++; view.halt(); at = Math.max(0, Math.min(moves.length, to)); improving = false; render(); }
-  async function run() {
-    if (playing) { playing = false; return render(); }
-    if (at === moves.length) jump(0);
-    playing = true; render();
-    while (playing && at < moves.length) { if (!await step(1, true)) return; await new Promise((r) => setTimeout(r, 170 / store.speed)); }
-    playing = false; render();
-  }
-  function render(turning = false) {
-    if (!phases) return;
-    if (all.length !== moves.length + 1 || all.moves !== moves) { all = states(); all.moves = moves; }
-    let end = 0; const k = Math.max(0, phases.findIndex((p) => (end += p.moves.split(' ').filter(Boolean).length) > at)), now = at === moves.length ? phases.length - 1 : k;
-    const first = phases.slice(0, now).reduce((a, p) => a + p.moves.split(' ').filter(Boolean).length, 0), phase = phases[now];
+  function render() {
+    const { at, moves, turning, playing, finished } = player;
+    let end = 0; const found = phases.findIndex((p) => (end += count(p)) > (turning ? at - 1 : at)), now = found < 0 ? phases.length - 1 : found;
+    const phase = phases[now], first = phases.slice(0, now).reduce((a, p) => a + count(p), 0);
     copyButton.disabled = !moves.length;
-    if (!turning) view.set({ state: all[at], hint: holding && !playing ? moves[at] || '' : '', marked: holding && phases.length > 1 && at === first && !playing ? phase.focus : [] });
-    else view.set({ hint: '', marked: [] });
+    if (!holding) view.set({ state: from, hint: '' }); else if (phases.length > 1 && at === first && !turning && !playing) view.set({ marked: phase.focus });
     const [title, info] = PHASES[phase?.id] || ['screen_solution'];
     head.replaceChildren(...(phases.length > 1 ? [h('h2', { id: 'phase' }, `${now + 1}/${phases.length} · ${t(title)}${/F2L/.test(phase.id) ? ` (${phase.id.slice(-1)}/4)` : ''}`), info ? h('p.dim', t(info)) : ''] : []));
     if (!moves.length) return panel.replaceChildren(h('p.center', h('b', t('solve_already'))), button('.main', null, t('solve_another'), another));
-    const better = improving && at === 0 ? h('div.row', h('span.spin.small'), h('span', { style: 'flex:1' }, `${t('solve_improving')} ${t('turns_count', moves.length)}`)) : null;
+    const better = improving && at === 0 ? [h('div.row', h('span.spin.small'), h('span', { style: 'flex:1' }, `${t('solve_improving')} ${t('turns_count', turns())}`))] : [];
     if (!holding) {
       const c = KINDS[id].centers, list = cells(from), usual = store.colors.join() === STANDARD.join();
-      return panel.replaceChildren(...[better, h('div.card.panel', h('div', h('h2', t('hold_title')), h('p', c.length && usual ? t('hold_colors', colorName(id, list[c[0]]), colorName(id, list[c[2]])) : t('hold_picture'))),
-        button('.main', 'play', t('action_start'), () => { holding = true; render(); }, { id: 'hold-ready' }))].filter(Boolean));
+      return panel.replaceChildren(...better, h('div.card.panel', h('div', h('h2', t('hold_title')), h('p', c.length && usual ? t('hold_colors', colorName(id, list[c[0]]), colorName(id, list[c[2]])) : t('hold_picture'))),
+        button('.main', 'play', t('action_start'), () => { holding = true; player.change(); }, { id: 'hold-ready' })));
     }
-    if (at === moves.length && !turning) {
+    if (finished && !turning) {
       keep({ solved: true }); party(box);
-      return panel.replaceChildren(h('div.move', { id: 'solved', style: 'color:var(--ok)' }, icon('check'), h('span', { style: 'font-size:1.4rem' }, t('solve_done'))), h('p.center', t('turns_count', moves.filter((m) => !'xyz'.includes(m[0])).length)),
-        button('.main', null, t('solve_another'), another, { id: 'another' }), button('', 'reset', t('solve_again'), () => jump(0)));
+      return panel.replaceChildren(h('div.move', { id: 'solved', style: 'color:var(--ok)' }, icon('check'), h('span', { style: 'font-size:1.4rem' }, t('solve_done'))), h('p.center', t('turns_count', turns())),
+        button('.main', null, t('solve_another'), another, { id: 'another' }), button('', 'reset', t('solve_again'), () => player.jump(0)));
     }
-    const shown = turning ? Math.max(0, at - 1) : at, strip = h('div.strip', moves.map((m, i) => h(`button${i === shown ? '.now' : i < shown ? '.done' : ''}`, { type: 'button', onclick: () => jump(i) }, m)));
-    const old = panel.querySelector('.strip')?.scrollLeft ?? 0;
-    panel.replaceChildren(...[better, h('div.move', h('b', { id: 'move' }, moves[shown]), h('span', describe(id, moves[shown]))), strip,
-      h('div.seek', h('input', { type: 'range', min: 0, max: moves.length, value: String(at), 'aria-label': `${at} / ${moves.length}`, oninput: (e) => jump(Number(e.target.value)) }), h('span', { id: 'count' }, `${at} / ${moves.length}`)),
-      h('div.steps', h('button', { type: 'button', id: 'prev', 'aria-label': t('action_previous'), disabled: at === 0, onclick: () => step(-1) }, icon('prev')),
-        h('button.play', { type: 'button', id: 'play', 'aria-label': t(playing ? 'action_pause' : 'action_play'), onclick: run }, icon(playing ? 'pause' : 'play')),
-        h('button.next', { type: 'button', id: 'next', 'aria-label': t('action_next'), onclick: () => step(1) }, icon('next')))].filter(Boolean));
-    strip.style.scrollBehavior = 'auto'; strip.scrollLeft = old; strip.style.scrollBehavior = '';
-    strip.scrollTo({ left: strip.children[shown].offsetLeft - strip.offsetLeft - 120 });
+    panel.replaceChildren(...better, ...player.controls(panel));
   }
-  const another = () => { keep({ solved: true, board: '' }); go('solve'); };
-  const keys = (e) => {
-    if (!holding || document.querySelector('dialog[open]') || e.target.matches('input')) return;
-    const act = { ArrowRight: () => step(1), ArrowLeft: () => step(-1), ' ': run }[e.key]; if (act) { e.preventDefault(); act(); }
-  };
-  addEventListener('keydown', keys);
-  const stop = ask({ type: 'solve', state: from, method: flow.method || 'SHORTEST', budget: 1800 }, receive);
+  const another = () => { keep({ solved: true, board: '', goal: '' }); go('solve'); };
+  const unbind = playerKeys(() => holding && player);
+  const stop = ask({ type: 'solve', state: from, method: flow.method || 'SHORTEST', goal: flow.goal || '', budget: 1800 }, receive);
   let lock; navigator.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => {});
-  leave = () => { playing = false; busy++; stop(); view.destroy(); removeEventListener('keydown', keys); lock?.release(); };
+  leave = () => { player?.stop(); stop(); view.destroy(); unbind(); lock?.release(); };
   frame(NAMES[id], { back: () => window.history.back(), actions: [copyButton] }); copyButton.disabled = true;
   working();
   main.replaceChildren(h('div.view.split', box, h('div.panel', chips, head, panel)));
+}
+
+// ---------- Học ----------
+const LESSONS = JSON.parse(cube.lessons()), PATTERNS = JSON.parse(cube.patterns()), SOLVED = cube.solvedState('333');
+const SETS = { F2L: ['phase_f2l', 'info_f2l'], OLL: ['phase_oll', 'info_oll'], PLL: ['phase_pll', 'info_pll'] };
+const cases = (() => { const cache = {}; return (set) => cache[set] ??= JSON.parse(cube.algorithms(set)); })();
+const before = (moves) => cube.apply(SOLVED, `z2 ${cube.inverse(moves)}`); // khối trước khi làm công thức, vàng ở trên
+const patternName = (p) => { const same = PATTERNS.filter((x) => x.name === p.name); return t(p.name) + (same.length > 1 ? ` ${same.indexOf(p) + 1}` : ''); };
+
+function learn() {
+  frame(t('nav_learn'), { actions: [settingsButton()] });
+  const row = (id, title, info, image, open, done) => h('li', h('button.open', { type: 'button', id, onclick: open }, h('span.row', image, h('span', { style: 'flex:1' }, h('b', title), h('div.dim', info)), done && h('span.ok', { role: 'img', 'aria-label': t('action_done') }, icon('check')))));
+  main.replaceChildren(h('div.view', h('h2', `${t('learn_lessons')} · 3×3`),
+    h('ol.list', LESSONS.map((l, i) => row(`lesson-${l.id}`, `${i + 1}. ${t(l.title)}`, t(l.summary), null, () => { keep({ lesson: l.id, page: 0 }); go('lesson'); }, store.learned.includes(l.id)))),
+    h('h2', t('learn_library')), h('ul.list', Object.entries(SETS).map(([set, [title, info]]) => row(`set-${set}`, `${t(title)} · ${cases(set).length}`, t(info), thumb('333', before(cases(set)[0][1]), 60), () => { keep({ set }); go('cases'); }))),
+    h('h2', t('screen_patterns')), h('div.kinds', { id: 'patterns' }, PATTERNS.map((p) => h('button', { type: 'button', id: `pattern-${p.id}`, onclick: () => { keep({ demo: { title: patternName(p), from: SOLVED, moves: p.moves, pattern: true } }); go('demo'); } }, thumb('333', cube.apply(SOLVED, p.moves)), patternName(p)))),
+    current() !== '333' ? h('p.dim', t('learn_other')) : ''));
+}
+
+/** Khung chung của bài học, công thức và hình mẫu: khối 3D, lời giảng, bộ phát, nút cuối. */
+function demoScreen(title, back, from, moves, above, below) {
+  const [box, canvas] = stage(), view = new CubeView(canvas, { puzzle: '333', state: from, colors: palette('333'), letters: store.letters }), panel = h('div.panel');
+  const player = new Player(view, '333', from, moves.split(' ').filter(Boolean), (p) => panel.replaceChildren(...p.controls(panel))), unbind = playerKeys(() => player);
+  leave = () => { player.stop(); view.destroy(); unbind(); };
+  frame(title, { back });
+  main.replaceChildren(h('div.view.split', box, h('div.panel', above, panel, below)));
+  player.change(); main.scrollTop = 0;
+}
+
+function lesson() {
+  const l = LESSONS.find((x) => x.id === flow.lesson); if (!l) return go('learn');
+  const page = Math.min(flow.page || 0, l.steps.length - 1), step = l.steps[page], last = page === l.steps.length - 1, order = LESSONS.indexOf(l), from = step.setup ? cube.apply(SOLVED, step.setup) : SOLVED;
+  const turn = (to) => { keep({ page: to }); leave(); lesson(); };
+  const next = () => {
+    if (!last) return turn(page + 1);
+    if (!store.learned.includes(l.id)) save({ learned: [...store.learned, l.id] });
+    // Xong bài này thì sang bài kế tiếp, hết bài thì về danh sách.
+    const after = LESSONS[order + 1]; if (after) { keep({ lesson: after.id, page: 0 }); leave(); lesson(); } else go('learn');
+  };
+  demoScreen(`${order + 1}. ${t(l.title)}`, () => go('learn'), from, step.demo, h('div', h('p.dim', `${page + 1} / ${l.steps.length}`), h('p', { id: 'lesson-text', style: 'font-size:1.25rem;line-height:1.35' }, t(step.text))),
+    h('div.row', button('', null, t('action_previous'), () => turn(page - 1), { disabled: page === 0 }), button('.main', null, t(last && order === LESSONS.length - 1 ? 'action_done' : 'action_next'), next, { id: 'lesson-next' })));
+}
+
+function caseList() {
+  const set = SETS[flow.set] ? flow.set : 'PLL', open = ([name, moves]) => { keep({ demo: { title: `${set} ${name}`, from: before(moves), moves } }); go('demo'); };
+  frame(t(SETS[set][0]), { back: () => go('learn'), actions: [tool('shuffle', t('learn_random'), () => open(cases(set)[Math.floor(Math.random() * cases(set).length)]))] });
+  main.replaceChildren(h('div.view', h('p.dim', t(SETS[set][1])), h('div.kinds', { id: 'cases' }, cases(set).map((c) => h('button', { type: 'button', id: `case-${c[0]}`, onclick: () => open(c) }, thumb('333', before(c[1])), c[0])))));
+}
+
+function demo() {
+  const d = flow.demo; if (!d) return go('learn');
+  demoScreen(d.title, () => window.history.back(), d.from, d.moves, h('p.center', { dir: 'ltr', id: 'formula' }, h('b', d.moves)), d.pattern
+    ? button('.main', 'edit', t('patterns_from_mine'), () => { keep({ board: pack('333', blank('333')), goal: cube.apply(SOLVED, d.moves), doubt: [], solved: false }); go('input'); }, { id: 'from-mine' })
+    : button('.main', 'hand', t('learn_practice'), () => { save({ puzzle: '333' }); keep({ play: d.from, mixed: true }); go('play'); }, { id: 'practice' }));
 }
 
 /** Pháo giấy ngắn, không chặn thao tác. */
@@ -331,7 +399,7 @@ function play() {
   const undoButton = tool('undo', t('action_undo'), () => { const m = done.pop(); if (m) { undone.push(m); apply(cube.inverse(m)); } }, { id: 'undo' });
   const redoButton = tool('redo', t('action_redo'), () => { const m = undone.pop(); if (m) { done.push(m); apply(m); } }, { id: 'redo' });
   const mix = button('.main', 'shuffle', t('play_scramble'), mixUp, { id: 'scramble' });
-  const solveButton = button('', 'bulb', t('play_solution'), () => { keep({ start: board, method: 'SHORTEST' }); go('solution'); }, { id: 'play-solution' });
+  const solveButton = button('', 'bulb', t('play_solution'), () => { keep({ start: board, method: 'SHORTEST', goal: '' }); go('solution'); }, { id: 'play-solution' });
   const timer = setInterval(() => { if (from) { spent = performance.now() - from; time.textContent = clock(spent); } }, 80);
 
   function push(m) { if (!mixing) { undone = []; done.push(m); apply(m); } }
@@ -489,7 +557,7 @@ function historyScreen() {
   const dates = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'medium', timeStyle: 'short' });
   frame(t('screen_history'), { back: () => go('solve'), actions: [tool('trash', t('action_clear'), () => confirm(t('history_clear_question'), t('action_delete'), () => { save({ history: [] }); show(); }), { disabled: !store.history.length })] });
   main.replaceChildren(h('div.view', store.history.length ? h('ul.list', store.history.map((e) => { const id = e.start.split(':')[0];
-    return h('li', thumb(id, e.start, 60), h('button.open', { type: 'button', onclick: () => { keep({ start: e.start, method: e.method }); go('solution'); } }, h('b', `${NAMES[id]} · ${t('turns_count', e.turns)}`), h('div.dim', { style: 'font-size:.85rem' }, dates.format(e.at))),
+    return h('li', thumb(id, e.start, 60), h('button.open', { type: 'button', onclick: () => { keep({ start: e.start, method: e.method, goal: '' }); go('solution'); } }, h('b', `${NAMES[id]} · ${t('turns_count', e.turns)}`), h('div.dim', { style: 'font-size:.85rem' }, dates.format(e.at))),
       tool('trash', t('action_delete'), () => { save({ history: store.history.filter((x) => x !== e) }); historyScreen(); })); })) : h('p.center.dim', { style: 'padding:40px' }, t('history_empty'))));
 }
 
@@ -500,7 +568,7 @@ function scan() {
   const video = h('video', { playsinline: '', muted: true, autoplay: '' }), over = h('canvas'), box = h('div.camera', video, over, h('span.spin')), shot = document.createElement('canvas'), pixels = shot.getContext('2d', { willReadFrequently: true });
   const mini = h('canvas.mini'), title = h('h2', { id: 'scan-face' }), tip = h('p.dim'), faces = h('div.faces'), capture = button('.main', 'camera', t('scan_capture'), () => keepFace(), { id: 'capture', disabled: true });
   const view = new CubeView(mini, { puzzle: id, state: pack(id, list), colors: palette(id), interactive: false });
-  const byHand = () => { keep({ board: pack(id, blank(id)), doubt: [], solved: false }); go('input'); };
+  const byHand = () => { keep({ board: pack(id, blank(id)), doubt: [], solved: false, goal: '' }); go('input'); };
   const corners = (w, hh) => { const l = layout(id, face), unit = 0.74 * Math.min(w, hh), a = unit * l.w / w, b = unit * l.h / hh, x = 0.5 - a / 2, y = 0.5 - b / 2; return id === 'pyram' ? [0.5, y, x + a, y + b, x, y + b] : [x, y, x + a, y, x + a, y + b, x, y + b]; };
   const near = (rgb) => { // màu gần nhất, chỉ để vẽ hình nhỏ. Kết quả thật tính lại khi đủ mặt
     const s = [rgb >> 16, rgb >> 8 & 255, rgb & 255]; let best = 0, low = 9;
@@ -517,7 +585,7 @@ function scan() {
     if (finished) return;
     cube.scanKeep(face); done.add(face); last = reading?.colors; before = null; steady = 0; pause = performance.now() + 900; if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(40); tick();
     const next = order.find((f) => !done.has(f));
-    if (next === undefined) { finished = true; const [state, doubt] = cube.scanFinish(id, store.colors.join(',')).split(';'); keep({ board: state, doubt: doubt ? doubt.split(',').map(Number) : [], solved: false }); return go('input'); }
+    if (next === undefined) { finished = true; const [state, doubt] = cube.scanFinish(id, store.colors.join(',')).split(';'); keep({ board: state, doubt: doubt ? doubt.split(',').map(Number) : [], solved: false, goal: '' }); return go('input'); }
     face = next; view.face(next); label();
   }
   function look() {
@@ -589,4 +657,5 @@ function settings() {
 await loadWords();
 Object.assign(window, { onhashchange: show });
 show();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+offerApp();
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1')) navigator.serviceWorker.register('sw.js').catch(() => {});

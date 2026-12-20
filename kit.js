@@ -1,9 +1,11 @@
 // Những thứ dùng chung: chữ theo ngôn ngữ, dữ liệu lưu trên máy, biểu tượng, tiếng, dựng phần tử.
 
+import { STORE } from './config.js';
+
 // ---------- Dữ liệu lưu trên máy, không gửi đi đâu ----------
 export const STANDARD = ['#f8f9fa', '#d62839', '#1fa355', '#ffd23f', '#ff7a1a', '#1f5fd6'];
 const KEY = 'solve-my-cube';
-const blank = { puzzle: '333', lang: '', theme: '', letters: false, sound: true, speed: 1, inspection: 0, colors: STANDARD, times: {}, history: [] };
+const blank = { puzzle: '333', lang: '', theme: '', letters: false, sound: true, speed: 1, inspection: 0, colors: STANDARD, times: {}, history: [], learned: [] };
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 export const store = { ...blank, ...read() };
 export function save(values) {
@@ -83,6 +85,8 @@ const PATHS = {
   export: 'M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z',
   // Giống nút Chia sẻ và dòng Thêm vào màn hình chính trên iPhone, để người dùng nhìn là nhận ra.
   share: 'M12 2 7.6 6.4 9 7.8l2-2V15h2V5.8l2 2 1.4-1.4zM6 9a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-2.5v2H18v9H6v-9h2.5V9z',
+  more: 'M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', menu: 'M3 5h18v2.2H3zm0 5.9h18v2.2H3zM3 17h12v2.2H3z', toggle: 'M17 6H7a6 6 0 0 0 0 12h10a6 6 0 0 0 0-12zm0 10a4 4 0 1 1 0-8 4 4 0 0 1 0 8z',
+  school: 'M5 13.2v4L12 21l7-3.8v-4L12 17zM12 3 1 9l11 6 9-4.9V17h2V9z', star: 'm12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z',
   add: 'M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V5h14zm-8-3h2v-3h3v-2h-3V8h-2v3H8v2h3z',
 };
 export function icon(name, flip = false) {
@@ -96,7 +100,7 @@ export const tool = (name, label, onclick, more = {}) => h('button.icon', { type
 // ---------- Hộp thoại, thông báo ngắn ----------
 const dialog = document.getElementById('dialog');
 dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
-export function sheet(...content) { dialog.replaceChildren(h('div.panel', ...content)); dialog.showModal(); return () => dialog.close(); }
+export function sheet(...content) { dialog.classList.remove('big'); dialog.replaceChildren(h('div.panel', ...content)); dialog.showModal(); return () => dialog.close(); }
 export function confirm(question, action, yes) {
   const close = sheet(h('p', h('b', question)), h('div.row', button('', null, t('action_cancel'), () => close()), button('.main', null, action, () => { close(); yes(); })));
 }
@@ -113,16 +117,43 @@ addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); prompt = e;
 export const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
+/**
+ * Safari đổi chỗ nút Chia sẻ theo từng đời iOS, xem hướng dẫn của Apple:
+ * iOS 18 trở về trước có sẵn nút Chia sẻ, iOS 26 nằm trong nút •••, iOS 27 nằm trong nút menu trang (ba gạch).
+ * Số đời lấy từ `Version/…` vì từ iOS 26, phần `iPhone OS` trong tên trình duyệt đứng yên ở 18.
+ * Không nhận ra đời nào thì dùng các bước của bản mới nhất.
+ */
+const NEWEST_IOS = 27;
+const otherBrowser = (agent) => /CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|FBAN|FBAV|Instagram|Zalo|Line\/|MicroMessenger/.test(agent);
+function iosVersion(agent) {
+  const safari = otherBrowser(agent) ? 0 : Number(agent.match(/Version\/(\d+)/)?.[1] || 0), system = Number(agent.match(/OS (\d+)_/)?.[1] || 0);
+  return safari || (system && system < 18 ? system : NEWEST_IOS);
+}
+export function iosGuide(agent = navigator.userAgent) {
+  const version = iosVersion(agent);
+  const add = [['add', t('install_add', t('ios_home_label'))]], last = ['check', t('install_done', t('ios_add_label'))];
+  if (version < 26) return [['share', t('install_share')], ...add, last];
+  return [[version === 26 ? 'more' : 'menu', t(version === 26 ? 'ios_26' : 'ios_27'), t('ios_skip')], ['share', t('ios_tap', t('ios_share_label'))], ...add, ['toggle', t('ios_keep', t('ios_web_label'))], last];
+}
+
 /** Android và máy tính: hỏi cài luôn. iPhone không cho trang web tự cài, nên chỉ từng bước kèm đúng hình nút. */
 export async function install() {
   if (prompt && !apple) { const p = prompt; prompt = null; p.prompt(); return; }
-  const step = (image, text, more) => h('li', h('span.tile', image), h('div', h('b', text), more && h('div.dim', more)));
-  const inside = /FBAN|FBAV|Instagram|Zalo|Line\/|MicroMessenger/.test(navigator.userAgent);
+  // Mở trong Facebook, Zalo, Chrome… thì thêm bước chuyển sang Safari, nên số thứ tự các bước sau lùi một.
+  const steps = otherBrowser(navigator.userAgent) ? [['reset', t('install_safari')], ...iosGuide().map(([image, text, more]) => [image, text, more?.replace('3', '4')])] : iosGuide();
   const close = sheet(h('div.row', h('img', { src: 'icon-192.png', alt: '', width: 64, height: 64, style: 'border-radius:15px' }), h('div', h('h2', t('install_button')), h('p.dim', t('install_info')))),
-    apple
-      ? h('ol.guide', { id: 'guide-ios' }, inside && step(icon('reset'), t('install_safari')), step(icon('share'), t('install_share'), t('install_more')), step(icon('add'), t('install_add')), step(icon('check'), t('install_done')))
-      : h('p', { id: 'guide-other' }, t('install_other')),
+    apple ? h('ol.guide', { id: 'guide-ios' }, steps.map(([image, text, more]) => h('li', h('span.tile', icon(image)), h('div', h('b', text), more && h('div.dim', more))))) : h('p', { id: 'guide-other' }, t('install_other')),
     button('.main', null, t('action_done'), () => close()));
+}
+
+/** Khách Android: mời cài app từ Google Play bằng cửa sổ lớn, mỗi lần ghé trang hiện một lần. Đóng lại thì vẫn dùng web bình thường. */
+export function offerApp() {
+  if (!STORE || !/Android/.test(navigator.userAgent) || installed() || sessionStorage.getItem('offered')) return;
+  sessionStorage.setItem('offered', '1');
+  const close = sheet(h('div.offer', { id: 'offer' }, h('img', { src: 'icon-512.png', alt: '', width: 168, height: 168 }), h('h2', t('get_title')), h('p.dim', t('get_info')),
+    h('a.btn.main', { id: 'offer-install', href: STORE, target: '_blank', rel: 'noopener', onclick: () => close() }, icon('play'), h('span', t('get_button'))),
+    button('', null, t('get_later'), () => close(), { id: 'offer-later' })));
+  document.getElementById('dialog').classList.add('big');
 }
 
 // ---------- Tiếng "tách", tự tạo nên không cần tệp âm thanh ----------
