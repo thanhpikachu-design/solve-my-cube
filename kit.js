@@ -115,7 +115,7 @@ const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 
 /** Android và máy tính: hỏi cài luôn. iPhone không cho trang web tự cài, nên chỉ từng bước kèm đúng hình nút. */
 export async function install() {
-  if (prompt) { const p = prompt; prompt = null; p.prompt(); return; }
+  if (prompt && !apple) { const p = prompt; prompt = null; p.prompt(); return; }
   const step = (image, text, more) => h('li', h('span.tile', image), h('div', h('b', text), more && h('div.dim', more)));
   const inside = /FBAN|FBAV|Instagram|Zalo|Line\/|MicroMessenger/.test(navigator.userAgent);
   const close = sheet(h('div.row', h('img', { src: 'icon-192.png', alt: '', width: 64, height: 64, style: 'border-radius:15px' }), h('div', h('h2', t('install_button')), h('p.dim', t('install_info')))),

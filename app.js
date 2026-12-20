@@ -549,13 +549,16 @@ function scan() {
     });
     ring(guide); c.strokeStyle = reading ? '#ffb703' : '#fff'; c.lineWidth = line * (1 + steady * 0.4); c.stroke();
   }
+  let opening = false; // quyền đã có sẵn thì tự mở, người dùng bấm thêm cũng không mở lần hai
   async function open() {
+    if (opening) return;
+    opening = true;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } } });
       if (!alive) return stream.getTracks().forEach((x) => x.stop());
       main.replaceChildren(h('div.view.split', box, h('div.panel', h('div.row', mini, h('div', title, tip)), faces, capture)));
       video.srcObject = stream; await video.play(); box.querySelector('.spin')?.remove(); cube.scanReset(); label(); view.face(face); look();
-    } catch (e) { console.warn('camera', e.name); if (alive) gate(t('scan_denied')); }
+    } catch (e) { console.warn('camera', e.name); opening = false; stream?.getTracks().forEach((x) => x.stop()); if (alive) gate(t('scan_denied')); }
   }
   function gate(message) {
     main.replaceChildren(h('div.view', { style: 'justify-content:center;max-width:460px' }, h('div', { style: 'display:grid;place-items:center' }, thumb(id, '', 150)), h('p.center', h('b', message)),
