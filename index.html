@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Solve My Cube</title>
+<meta name="description" content="Scan or enter your cube, then follow the solution one turn at a time. 12 puzzles, a timer and a virtual cube. Free, works offline, no account.">
+<meta name="theme-color" content="#f7f7f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1420" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://thanhpikachu-design.github.io/solve-my-cube/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Solve My Cube: scan, solve, time">
+<meta property="og:description" content="Scan or enter your cube, then follow the solution one turn at a time. 12 puzzles. Free, works offline, no account.">
+<meta property="og:url" content="https://thanhpikachu-design.github.io/solve-my-cube/">
+<meta property="og:image" content="https://thanhpikachu-design.github.io/solve-my-cube/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Solve My Cube">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <button id="back" class="icon" hidden></button>
+  <h1 id="title">Solve My Cube</h1>
+  <div id="actions" class="actions"></div>
+</header>
+<main id="main" aria-live="polite"><p class="loading"><span class="spin"></span></p></main>
+<nav id="tabs" class="tabs"></nav>
+<dialog id="dialog"></dialog>
+<div id="toast" class="toast" role="status"></div>
+<noscript>This page needs JavaScript.</noscript>
+<script type="module" src="boot.js"></script>
+</body>
+</html>
