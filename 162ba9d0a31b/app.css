@@ -98,7 +98,7 @@ p { margin: 0; }
 .steps button { height: 58px; border-radius: 29px; background: var(--chip); flex: 0 1 110px; display: grid; place-items: center; }
 .steps button.play { flex: 0 0 58px; }
 .steps button.next { background: var(--amber); color: var(--navy); flex: 0 1 170px; }
-.steps svg.i { width: 32px; height: 32px; }
+.steps svg.i { width: 32px; height: 32px; pointer-events: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; font-weight: 600; font-size: .92rem; min-height: 42px; }
 .chip[aria-pressed=true] { background: var(--chip); border-color: transparent; }

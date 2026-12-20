@@ -8,10 +8,13 @@ const KEY = 'solve-my-cube';
 const blank = { puzzle: '333', lang: '', theme: '', letters: false, sound: true, speed: 1, inspection: 0, colors: STANDARD, times: {}, history: [], learned: [], level: 'AUTO', skills: {} };
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 export const store = { ...blank, ...read() };
+
 export function save(values) {
   Object.assign(store, values);
   try { localStorage.setItem(KEY, JSON.stringify(store)); } catch { /* Chế độ ẩn danh có thể cấm lưu. App vẫn chạy. */ }
 }
+// Mở trang mới thì luôn bắt đầu ở khối 3×3. Tải lại trong cùng thẻ thì giữ khối đang chọn.
+try { if (!sessionStorage.getItem('opened')) { save({ puzzle: '333' }); sessionStorage.setItem('opened', '1'); } } catch { save({ puzzle: '333' }); }
 
 // ---------- Ngôn ngữ ----------
 export const LANGUAGES = [
@@ -151,7 +154,7 @@ export async function install() {
 
 /** Khách Android: mời cài app từ Google Play bằng cửa sổ lớn, mỗi lần ghé trang hiện một lần. Đóng lại thì vẫn dùng web bình thường. */
 export function offerApp() {
-  if (!STORE || !/Android/.test(navigator.userAgent) || installed() || sessionStorage.getItem('offered')) return;
+  if (!/Android/.test(navigator.userAgent) || installed() || sessionStorage.getItem('offered')) return;
   sessionStorage.setItem('offered', '1');
   const close = sheet(h('div.offer', { id: 'offer' }, h('img', { src: 'icon-512.png', alt: '', width: 168, height: 168 }), h('h2', t('get_title')), h('p.dim', t('get_info')),
     h('a.btn.main', { id: 'offer-install', href: STORE, target: '_blank', rel: 'noopener', onclick: () => close() }, icon('play'), h('span', t('get_button'))),

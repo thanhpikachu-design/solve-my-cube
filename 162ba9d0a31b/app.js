@@ -1,6 +1,7 @@
 // Solve My Cube bản web. Mọi phép tính (hình học, kiểm tra màu, bộ giải) là đúng mã Kotlin của app Android, biên dịch sang WebAssembly.
 import * as cube from './cube.mjs';
 import { CubeView, EMPTY, calm } from './view3d.js';
+import { STORE } from './config.js';
 import { LANGUAGES, STANDARD, bright, button, clock, confirm, h, icon, install, installed, loadWords, offerApp, result, save, sheet, store, t, tick, toast, tool } from './kit.js';
 
 const KINDS = Object.fromEntries(JSON.parse(cube.puzzles()).map((p) => [p.id, p]));
@@ -252,18 +253,38 @@ class Player {
     this.view.set(this.turning ? { hint: '', marked: [] } : { state: this.states[this.at], hint: this.playing ? '' : this.moves[this.at] || '', marked: [] });
     this.onChange(this);
   }
-  /** Ký hiệu to, câu mô tả, dãy nước, thanh kéo và ba nút. [old] là phần tử cũ để giữ vị trí cuộn. */
-  controls(old) {
-    const { moves, at, shown } = this, scroll = old?.querySelector('.strip')?.scrollLeft ?? 0;
+  /**
+   * Ký hiệu to, câu mô tả, dãy nước, thanh kéo và ba nút. Tạo một lần rồi chỉ sửa tại chỗ:
+   * thanh kéo mà bị thay giữa lúc đang kéo thì đứt ngay sau nấc đầu tiên.
+   */
+  controls() {
+    const { moves, at, shown } = this, ui = this.ui ??= Player.build(this);
     const move = this.turning && this.reversing ? cube.inverse(moves[shown]) : moves[Math.min(shown, moves.length - 1)];
-    const strip = h('div.strip', moves.map((m, i) => h(`button${i === shown ? '.now' : i < shown ? '.done' : ''}`, { type: 'button', onclick: () => this.jump(i) }, m)));
-    setTimeout(() => { strip.style.scrollBehavior = 'auto'; strip.scrollLeft = scroll; strip.style.scrollBehavior = ''; const now = strip.children[Math.min(shown, moves.length - 1)]; if (now) strip.scrollTo({ left: now.offsetLeft - strip.offsetLeft - 120 }); });
-    return [h('div.move', this.finished && !this.turning ? [icon('check'), h('span', t('action_done'))] : [h('b', { id: 'move' }, move), h('span', describe(this.id, move) + (kind(this.id).family === 'CUBE' && move.endsWith('2') ? ' · 90° × 2' : ''))]), strip,
-      h('div.seek', h('input', { type: 'range', min: 0, max: moves.length, value: String(at), 'aria-label': `${at} / ${moves.length}`, oninput: (e) => this.jump(Number(e.target.value)) }), h('span', { id: 'count' }, `${at} / ${moves.length}`)),
-      h('div.steps', h('button', { type: 'button', id: 'prev', 'aria-label': t('action_previous'), disabled: at === 0, onclick: () => this.step(-1) }, icon('prev')),
-        h('button.play', { type: 'button', id: 'play', 'aria-label': t(this.playing ? 'action_pause' : 'action_play'), onclick: () => this.toggle() }, icon(this.playing ? 'pause' : 'play')),
-        h('button.next', { type: 'button', id: 'next', 'aria-label': t('action_next'), disabled: this.finished, onclick: () => this.step(1) }, icon('next')))];
+    if (ui.moves !== moves) { ui.moves = moves; ui.seek.max = moves.length; ui.strip.replaceChildren(...moves.map((m, i) => h('button', { type: 'button', onclick: () => ui.owner.jump(i) }, m))); }
+    ui.line.replaceChildren(...(this.finished && !this.turning ? [icon('check'), h('span', t('action_done'))] : [h('b', { id: 'move' }, move), h('span', describe(this.id, move) + (kind(this.id).family === 'CUBE' && move.endsWith('2') ? ' · 90° × 2' : ''))]));
+    [...ui.strip.children].forEach((b, i) => { b.className = i === shown ? 'now' : i < shown ? 'done' : ''; });
+    const now = ui.strip.children[Math.min(shown, moves.length - 1)]; if (now) setTimeout(() => ui.strip.scrollTo({ left: now.offsetLeft - ui.strip.offsetLeft - 120 }));
+    ui.seek.value = at; ui.seek.setAttribute('aria-label', `${at} / ${moves.length}`); ui.count.textContent = `${at} / ${moves.length}`;
+    ui.prev.disabled = at === 0; ui.next.disabled = this.finished;
+    if (ui.playing !== this.playing) { ui.playing = this.playing; ui.play.setAttribute('aria-label', t(this.playing ? 'action_pause' : 'action_play')); ui.play.replaceChildren(icon(this.playing ? 'pause' : 'play')); }
+    return ui.parts;
   }
+  static build(owner) {
+    const ui = { owner, line: h('div.move'), strip: h('div.strip'), seek: h('input', { type: 'range', min: 0, max: 0, oninput: (e) => ui.owner.jump(Number(e.target.value)) }), count: h('span', { id: 'count' }),
+      prev: h('button', { type: 'button', id: 'prev', 'aria-label': t('action_previous'), onclick: () => ui.owner.step(-1) }, icon('prev')),
+      play: h('button.play', { type: 'button', id: 'play', onclick: () => ui.owner.toggle() }),
+      next: h('button.next', { type: 'button', id: 'next', 'aria-label': t('action_next'), onclick: () => ui.owner.step(1) }, icon('next')) };
+    ui.parts = [ui.line, ui.strip, h('div.seek', ui.seek, ui.count), h('div.steps', ui.prev, ui.play, ui.next)];
+    return ui;
+  }
+  /** Nhận lại bộ nút của lời giải trước khi có lời giải ngắn hơn. */
+  adopt(old) { if (old?.ui) { this.ui = old.ui; this.ui.owner = this; } return this; }
+}
+
+/** Đặt nội dung mới mà không gỡ phần tử đang có sẵn ra khỏi trang. */
+function place(parent, ...nodes) {
+  for (const e of [...parent.childNodes]) if (!nodes.includes(e)) e.remove();
+  nodes.forEach((e, i) => { if (parent.childNodes[i] !== e) parent.insertBefore(e, parent.childNodes[i] || null); });
 }
 
 /** Phím mũi tên và phím cách điều khiển bộ phát. Trả về hàm gỡ. */
@@ -278,7 +299,7 @@ function playerKeys(get) {
 function solution() {
   if (!flow.start) return go('solve');
   const from = flow.start, id = from.split(':')[0], [box, canvas] = stage(), count = (p) => p.moves.split(' ').filter(Boolean).length;
-  let phases = null, player = null, holding = false, improving = true;
+  let phases = null, player = null, holding = false, improving = true, ready = null;
   const view = new CubeView(canvas, { puzzle: id, state: from, colors: palette(id), letters: store.letters });
   const head = h('div'), panel = h('div.panel');
   const copyButton = tool('copy', t('action_copy'), () => navigator.clipboard.writeText(player.moves.join(' ')).then(() => toast(t('status_copied'))), { id: 'copy' });
@@ -291,7 +312,7 @@ function solution() {
     if (r.kind === 'failed') { panel.replaceChildren(h('p.center', t(r.json === 'INVALID_STATE' ? 'error_invalid_state' : 'error_solver_unavailable')), button('', null, t('action_back'), () => window.history.back())); return; }
     if (player?.at > 0) { improving = false; return; } // đã bắt đầu xoay thì không đổi lời giải nữa
     phases = JSON.parse(r.json); improving = r.kind === 'found';
-    player = new Player(view, id, from, phases.flatMap((p) => p.moves.split(' ').filter(Boolean)), render);
+    player = new Player(view, id, from, phases.flatMap((p) => p.moves.split(' ').filter(Boolean)), render).adopt(player);
     if (!improving && turns() && !flow.goal) save({ history: [{ start: from, method: flow.method, turns: turns(), at: Date.now() }, ...store.history.filter((e) => e.start !== from || e.method !== flow.method)].slice(0, 100) });
     render();
   }
@@ -308,7 +329,7 @@ function solution() {
     const better = improving && at === 0 ? [h('div.row', h('span.spin.small'), h('span', { style: 'flex:1' }, `${t('solve_improving')} ${t('turns_count', turns())}`))] : [];
     if (!holding) {
       const c = KINDS[id].centers, list = cells(from), usual = store.colors.join() === STANDARD.join();
-      return panel.replaceChildren(...better, h('div.card.panel', h('div', h('h2', t('hold_title')), h('p', c.length && usual ? t('hold_colors', colorName(id, list[c[0]]), colorName(id, list[c[2]])) : t('hold_picture'))),
+      return place(panel, ...better, ready ??= h('div.card.panel', h('div', h('h2', t('hold_title')), h('p', c.length && usual ? t('hold_colors', colorName(id, list[c[0]]), colorName(id, list[c[2]])) : t('hold_picture'))),
         button('.main', 'play', t('action_start'), () => { holding = true; player.change(); }, { id: 'hold-ready' })));
     }
     if (finished && !turning) {
@@ -316,7 +337,7 @@ function solution() {
       return panel.replaceChildren(h('div.move', { id: 'solved', style: 'color:var(--ok)' }, icon('check'), h('span', { style: 'font-size:1.4rem' }, t('solve_done'))), h('p.center', t('turns_count', turns())),
         button('.main', null, t('solve_another'), another, { id: 'another' }), button('', 'reset', t('solve_again'), () => player.jump(0)));
     }
-    panel.replaceChildren(...better, ...player.controls(panel));
+    place(panel, ...better, ...player.controls());
   }
   const another = () => { keep({ solved: true, board: '', goal: '' }); go('solve'); };
   const unbind = playerKeys(() => holding && player);
@@ -348,7 +369,7 @@ function learn() {
 /** Khung chung của bài học, công thức và hình mẫu: khối 3D, lời giảng, bộ phát, nút cuối. */
 function demoScreen(title, back, from, moves, above, below) {
   const [box, canvas] = stage(), view = new CubeView(canvas, { puzzle: '333', state: from, colors: palette('333'), letters: store.letters }), panel = h('div.panel');
-  const player = new Player(view, '333', from, moves.split(' ').filter(Boolean), (p) => panel.replaceChildren(...p.controls(panel))), unbind = playerKeys(() => player);
+  const player = new Player(view, '333', from, moves.split(' ').filter(Boolean), (p) => place(panel, ...p.controls())), unbind = playerKeys(() => player);
   leave = () => { player.stop(); view.destroy(); unbind(); };
   frame(title, { back });
   main.replaceChildren(h('div.view.split', box, h('div.panel', above, panel, below)));
@@ -700,6 +721,7 @@ function settings() {
     store.colors.join() !== STANDARD.join() ? button('', null, t('settings_colors_reset'), () => { save({ colors: STANDARD }); settings(); }) : null,
     toggle('letters', t('settings_letters'), t('settings_letters_info')), toggle('sound', t('settings_sound')),
     h('b', t('settings_speed')), chips('speed', [0.5, 1, 1.5, 2, 3].map((v) => [v, `${v}×`])), installed() ? null : button('', 'add', t('install_button'), install),
+    h('a.btn', { id: 'store-link', href: STORE, target: '_blank', rel: 'noopener' }, icon('play'), h('span', t('get_title'))),
     h('b', t('settings_inspection')), chips('inspection', [[0, t('settings_off')], [8, t('settings_seconds', 8)], [15, t('settings_seconds', 15)]]),
     h('p.dim', t('privacy_local')), h('p.dim', t('camera_rationale')), button('.main', null, t('action_done'), () => close(), { id: 'settings-done' }));
   dialog.addEventListener('close', show, { once: true });
